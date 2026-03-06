@@ -78,6 +78,12 @@ def parse_args():
         help="Reprocess only rows with status 'failed'",
     )
     parser.add_argument(
+        "--skip-null",
+        action="store_true",
+        dest="skip_null",
+        help="Skip repos that do not have a valid APM code (apmCode would be null)",
+    )
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -387,6 +393,7 @@ class TrackingCSV:
             "modified": 0,
             "skipped_existing": 0,
             "skipped_no_branch": 0,
+            "skipped_null_apm": 0,
             "failed": 0,
         }
         for row in self._rows.values():
@@ -450,12 +457,18 @@ def load_input_csv(path):
 # Per-Repo Worker
 # ---------------------------------------------------------------------------
 
-def process_repo(row, apm_lookup, client, tracking, delay, dry_run):
+def process_repo(row, apm_lookup, client, tracking, delay, dry_run, skip_null=False):
     """Process a single repo: check existence, commit if needed, update tracking."""
     project = row["project"]
     repo = row["repo"]
     try:
         apm_code = apm_lookup.get((project.upper(), repo.lower()), "null")
+
+        if skip_null and apm_code == "null":
+            logger.info("Skipping %s/%s — no APM code (--skip-null)", project, repo)
+            tracking.update(project, repo, "skipped_null_apm")
+            return
+
         # Build YAML as a plain string to guarantee unquoted null
         content = f"appInfo:\n  apmCode: {apm_code}\n"
 
@@ -544,7 +557,7 @@ def main():
         # process_repo catches all exceptions internally, so this is a safety net.
         for _ in executor.map(
             lambda row: process_repo(
-                row, apm_lookup, client, tracking, config["delay"], args.dry_run
+                row, apm_lookup, client, tracking, config["delay"], args.dry_run, args.skip_null
             ),
             rows_to_process,
         ):

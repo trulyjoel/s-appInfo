@@ -343,6 +343,43 @@ class TestProcessRepo:
         )
         client.commit_file.assert_not_called()
 
+    def test_process_repo_skip_null_skips_when_no_apm(self):
+        tracking = MagicMock()
+        client = MagicMock()
+
+        # Repo not in lookup → apm_code = "null", skip_null=True → should skip
+        aw.process_repo(self._make_row(), {}, client, tracking, 0.0, False, skip_null=True)
+
+        tracking.update.assert_called_once_with("PROJ", "repo", "skipped_null_apm")
+        client.get_default_branch.assert_not_called()
+        client.commit_file.assert_not_called()
+
+    def test_process_repo_skip_null_does_not_skip_when_apm_present(self):
+        tracking = MagicMock()
+        client = MagicMock()
+        client.get_default_branch.return_value = "main"
+        client.file_exists.return_value = False
+        apm_lookup = {("PROJ", "repo"): "B123"}
+
+        with patch("time.sleep"):
+            aw.process_repo(self._make_row(), apm_lookup, client, tracking, 0.0, False, skip_null=True)
+
+        client.commit_file.assert_called_once()
+        tracking.update.assert_any_call("PROJ", "repo", "modified", default_branch="main")
+
+    def test_process_repo_no_skip_null_commits_null_apm(self):
+        tracking = MagicMock()
+        client = MagicMock()
+        client.get_default_branch.return_value = "main"
+        client.file_exists.return_value = False
+
+        # skip_null=False (default) → still commits even with null apm
+        with patch("time.sleep"):
+            aw.process_repo(self._make_row(), {}, client, tracking, 0.0, False, skip_null=False)
+
+        _, _, _, content = client.commit_file.call_args[0]
+        assert content == "appInfo:\n  apmCode: null\n"
+
 
 # ---------------------------------------------------------------------------
 # TrackingCSV tests
